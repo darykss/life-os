@@ -38,7 +38,7 @@ Le dépôt est public, mais il ne contient que le code : aucune de tes données 
 5. Copie l'**URL de l'application Web** (elle se termine par `/exec`).
 6. Dans Life OS : ⚙︎ **Réglages** › colle l'URL dans *Lien du script Google Agenda* › **Enregistrer**.
 
-Cette URL permet de lire ton agenda : ne la partage pas. Le script ne fait que lire, il ne modifie rien.
+Cette URL permet de lire et de modifier ton agenda : ne la partage jamais. Le script ne change ton agenda que quand tu ajoutes, modifies ou supprimes un événement dans l'app.
 
 ## Comment ça marche
 

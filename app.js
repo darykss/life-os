@@ -176,7 +176,7 @@ async function fetchCalendar() {
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     if (!Array.isArray(data.events)) throw new Error('Réponse inattendue du script');
-    S.cal = { events: data.events, at: Date.now(), error: '' };
+    S.cal = { events: data.events, at: Date.now(), error: '', calendars: data.calendars };
     syncPins();
     if (payOn() && Array.isArray(data.payments)) syncPayments(data.payments);
   } catch (e) {
@@ -337,7 +337,7 @@ function viewHome() {
       ${e.description ? '<span class="more" aria-hidden="true">›</span>' : ''}
     </li>`;
   }).join('')}</ul>` : empty(!S.settings.gcalUrl ? 'Ton programme apparaîtra ici.' : day === t ? 'Rien de prévu aujourd’hui.' : 'Rien de prévu ce jour-là.')),
-  day === t ? `<span class="count">${dayEvs.length || ''}</span>` : '<button class="chipbtn" data-a="agendaToday">Aujourd’hui</button>');
+  `<span class="hd-r">${day === t ? `<span class="count">${dayEvs.length || ''}</span>` : '<button class="chipbtn" data-a="agendaToday">Aujourd’hui</button>'}${agendaEditOn() ? `<button class="chipbtn sq" data-a="newEvent" aria-label="Ajouter un événement">${ICON.plus}</button>` : ''}</span>`);
 
   }
   if (blockOn('today')) html += viewDueToday(t);
@@ -430,6 +430,7 @@ function openEvent(k) {
     </ul>
     ${desc}
     ${isRed(e) ? `<label class="ev-cat">Catégorie de cette échéance<select data-c="evCat" data-id="${esc(e.id)}">${dlCatOptions(S.evCat[e.id])}</select></label>` : ''}
+    ${agendaButtons(e, k)}
     <button class="link" data-a="closeSheet">Fermer</button>`;
   $('#sheet').hidden = false;
   $('#sheetBody').scrollTop = 0;
@@ -783,14 +784,14 @@ function viewHabits() {
   const days = DOW.map((_, i) => addDays(mon, i));
   const rowsH = S.habitList.filter((h) => days.some((d) => d <= cur && activeHabits(d).includes(h)));
   if (rowsH.length) {
-    html += card('La semaine en un coup d’œil', `<div class="matrix">
+    html += card('La semaine en un coup d’œil', `<div class="matrix tap" data-a="habitZoom">
         <div class="mrow head"><span></span>${DOW.map((l) => `<i>${l}</i>`).join('')}</div>
         ${rowsH.map((h) => `<div class="mrow"><span>${esc(h.icon)} ${esc(h.title)}</span>${days.map((d) => {
           const on = (S.habits[d] || {})[h.id];
           const off = d > cur || !activeHabits(d).includes(h);
           return `<i class="${off ? 'na' : on ? 'on' : 'miss'}"></i>`;
         }).join('')}</div>`).join('')}
-      </div>`);
+      </div>`, '<button class="chipbtn" data-a="habitZoom">Mois, année ›</button>');
   }
 
   /* Courbe de progression */
@@ -819,6 +820,74 @@ function viewHabits() {
       <p class="hint">Part des habitudes cochées ${UI.chartMode === 'w' ? 'chaque semaine' : 'chaque jour'}, en %.</p>`);
   html += '<p class="hint center">La journée se termine à 05h00 : tu peux cocher ta routine après minuit.</p>';
   return html;
+}
+
+// Bulle « En un coup d'œil » : chaque habitude en cases de couleur sur une semaine, un mois, un an ou depuis le début.
+const HZ_MODES = { w: 'Semaine', m: 'Mois', y: 'Année', all: 'Tout' };
+function openHabitZoom() {
+  const z = UI.hz = UI.hz || { mode: 'm', off: 0 };
+  const cur = logicalDay(), first = habitFirstDay();
+  const long = { day: 'numeric', month: 'short', year: 'numeric' };
+  let a, b, title, sub = '';
+  if (z.mode === 'w') {
+    a = addDays(mondayOf(cur), 7 * z.off); b = addDays(a, 6); title = weekLabel(a); sub = weekRange(a);
+  } else if (z.mode === 'm') {
+    const ym = addMonths(cur.slice(0, 7), z.off);
+    a = ym + '-01'; b = ym + '-' + pad(monthLast(ym));
+    title = cap(parseYmd(a).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }));
+  } else {
+    b = z.mode === 'y' ? addDays(cur, 364 * z.off) : cur;
+    a = mondayOf(z.mode === 'y' ? addDays(b, -363) : first);   // colonnes = semaines, du lundi au dimanche
+    title = z.mode === 'all' ? 'Depuis le début' : z.off ? 'Année glissante' : '12 derniers mois';
+    sub = `${fmtDate(z.mode === 'all' ? first : a, long)} → ${fmtDate(b, long)}`;
+  }
+  const days = [];
+  for (let d = a; d <= b; d = addDays(d, 1)) days.push(d);
+  const active = (h, d) => d >= first && d <= cur && (!h.from || h.from <= d) && (!h.end || d < h.end);
+  const calendar = z.mode === 'y' || z.mode === 'all';
+
+  // Une ligne de cases (semaine, mois), ou une grille dont chaque colonne est une semaine (année, tout).
+  const grid = (cell, marks) => {
+    if (!calendar) {
+      const lab = marks ? `<div class="hz-lab">${days.map((d, i) => `<span>${z.mode === 'w' ? DOW[i] : i === 0 || (i + 1) % 5 === 0 ? i + 1 : ''}</span>`).join('')}</div>` : '';
+      return `<div class="hz-grid ${z.mode}" style="--n:${days.length}">${lab}<div class="hz-cells">${days.map(cell).join('')}</div></div>`;
+    }
+    let out = '';
+    for (let i = 0; i < days.length; i += 53 * 7) {
+      const part = days.slice(i, i + 53 * 7), n = Math.ceil(part.length / 7);
+      const lab = marks ? `<div class="hz-lab">${Array.from({ length: n }, (_, w) => {
+        const m = part.slice(w * 7, w * 7 + 7).find((d) => d.endsWith('-01'));
+        return `<span>${m ? parseYmd(m).toLocaleDateString('fr-FR', { month: 'short' }).slice(0, n > 30 ? 1 : 4).toUpperCase() : ''}</span>`;
+      }).join('')}</div>` : '';
+      out += `<div class="hz-grid cal" style="--n:${n}">${lab}<div class="hz-cells">${part.map(cell).join('')}</div></div>`;
+    }
+    return out;
+  };
+
+  const rows = S.habitList.map((h) => {
+    let n = 0, total = 0;
+    const cells = grid((d) => {
+      if (!active(h, d)) return '<i class="na"></i>';
+      total++;
+      if (!(S.habits[d] || {})[h.id]) return '<i></i>';
+      n++; return '<i class="on"></i>';
+    });
+    return total ? `<div class="hz-row"><div class="hz-h"><b>${esc(h.icon)} ${esc(h.title)}</b><small>${n}/${total} · ${pctTxt(n / total)}</small></div>${cells}</div>` : '';
+  }).join('');
+  const all = grid((d) => {
+    const s = d >= first && d <= cur ? habitStat(d) : { total: 0 };
+    return s.total ? `<i class="${s.n ? 'heat' : ''}" style="--p:${(s.n / s.total).toFixed(2)}"></i>` : '<i class="na"></i>';
+  }, true);
+
+  $('#sheetBody').innerHTML = `
+    <div class="grab"></div>
+    <h2>En un coup d’œil</h2>
+    <div class="seg four">${Object.entries(HZ_MODES).map(([k, l]) => `<button class="${k === z.mode ? 'on' : ''}" data-a="hzMode" data-id="${k}">${l}</button>`).join('')}</div>
+    <div class="hz-nav">${z.mode === 'all' ? `<div class="nav"><div><b>${title}</b><small>${esc(sub)}</small></div></div>` : navBar('hzNav', title, sub, z.off < 0)}</div>
+    ${rows ? `<div class="hz-row total"><div class="hz-h"><b>Toutes les habitudes</b><small>${pctTxt(habitRate(a, b, first))}</small></div>${all}</div>${rows}
+    <p class="hint">${calendar ? 'Une colonne = une semaine, du lundi (en haut) au dimanche. ' : ''}Première ligne : plus le vert est vif, plus tu as coché d’habitudes ce jour-là.</p>` : empty('Aucune habitude suivie sur cette période.')}
+    <button class="link" data-a="closeSheet">Fermer</button>`;
+  $('#sheet').hidden = false;
 }
 
 /* ---------- Onglet : Finances ---------- */
@@ -868,8 +937,38 @@ function finRange(a, b) {
   return r;
 }
 
-// Interrupteur « payé par moi / à rembourser par les parents » d'une dépense.
-const byChip = (action, id, by) => (!parentsOn() ? '' : `<button type="button" class="bychip ${by === 'parents' ? 'on' : ''}" data-a="${action}" data-id="${esc(id)}" role="switch" aria-checked="${by === 'parents'}"><i></i>${by === 'parents' ? 'Parents remboursent' : 'Payé par moi'}</button>`);
+// Petit point à côté d'une dépense avancée pour les parents : orange = à rembourser, vert = remboursé.
+const parDot = (by, paid) => (by === 'parents' && parentsOn() ? `<i class="pdot ${paid ? 'ok' : ''}" role="img" aria-label="${paid ? 'Remboursé par les parents' : 'À rembourser par les parents'}"></i>` : '');
+const noteHtml = (x) => (x.note ? `<small class="desc">${esc(x.note)}</small>` : '');
+
+// Fiche d'une dépense, d'un revenu, d'un abonnement ou d'un paiement à valider. ref : « entry:id », « sub:id » ou « pay:id ».
+function finFind(ref) {
+  const i = ref.indexOf(':'), kind = ref.slice(0, i), id = ref.slice(i + 1);
+  const x = { entry: S.fin.entries, sub: S.fin.subs, pay: S.fin.pending }[kind].find((y) => y.id === id);
+  return { kind, x };
+}
+function openFin(ref) {
+  const { kind, x } = finFind(ref);
+  if (!x) return;
+  const income = kind === 'entry' && x.type === 'in';
+  $('#sheetBody').innerHTML = `
+    <div class="grab"></div>
+    <h2>${{ sub: 'Abonnement', pay: 'Paiement à valider', entry: income ? 'Revenu' : 'Dépense' }[kind]}</h2>
+    <form class="stack" data-f="finEdit">
+      <input type="hidden" name="ref" value="${esc(ref)}">
+      <label>Intitulé<input name="label" value="${esc(x.label || '')}" autocomplete="off"></label>
+      <label>Description (optionnelle)<textarea name="note" rows="2" placeholder="Ex. cadeau pour Léa, à partager avec…">${esc(x.note || '')}</textarea></label>
+      ${kind === 'entry' ? `<div class="two"><label>Montant €<input name="amount" inputmode="decimal" value="${String(x.amount).replace('.', ',')}" autocomplete="off"></label><label>Date<input type="date" name="date" value="${esc(x.date)}"></label></div>`
+      : `<p class="hint">${eur(x.amount)}${kind === 'sub' ? ` par mois, le ${x.day}` : ` · ${esc(fmtDate(x.date))}${x.card ? ' · ' + esc(x.card) : ''}`}</p>`}
+      ${income || kind === 'sub' ? '' : `<label>Catégorie<select name="cat"><option value="">Non classé</option>${FIN_CATS.map((c) => `<option value="${c.id}" ${c.id === x.cat ? 'selected' : ''}>${c.icon} ${c.label}</option>`).join('')}</select></label>`}
+      ${income || !parentsOn() ? '' : `<label class="swrow"><span><b>Pris en charge par les parents</b><small>${kind === 'sub' ? 'Chaque mois, il s’ajoute aux remboursements à recevoir' : 'S’ajoute au tableau des remboursements'}</small></span><input type="checkbox" name="parents" ${x.by === 'parents' ? 'checked' : ''}></label>`}
+      <button class="btn primary wide">Enregistrer</button>
+    </form>
+    ${kind === 'pay' ? '' : `<button class="link danger" data-a="${kind === 'sub' ? 'delSub' : 'delEntry'}" data-id="${esc(x.id)}">${kind === 'sub' ? 'Arrêter l’abonnement' : 'Supprimer'}</button>`}
+    <button class="link" data-a="closeSheet">Fermer</button>`;
+  $('#sheet').hidden = false;
+  $('#sheetBody').scrollTop = 0;
+}
 
 function viewFinance() {
   const t = today();
@@ -894,70 +993,122 @@ function viewFinance() {
   const hasPrev = prev.in || prev.out;
 
   let html = '';
-  const pend = payOn() ? S.fin.pending : [];
+  const show = UI.finShow || '';               // '' = tout, 'out' = dépenses, 'in' = revenus
+  const pend = payOn() && show !== 'in' ? S.fin.pending : [];
   if (pend.length) {
     html += `<section class="card pay">
       <div class="card-h"><h2>Apple Pay à valider</h2><span class="count">${eur(pend.reduce((x, p) => x + p.amount, 0))}</span></div>
       <ul class="rows">${pend.map((p) => `<li class="wrap">
-        <div class="what"><b>${esc(p.label || 'Paiement Apple Pay')}</b><small>${esc(fmtDate(p.date))}${p.card ? ' · ' + esc(p.card) : ''}</small></div>
+        <div class="what tap" data-a="openFin" data-id="pay:${esc(p.id)}"><b>${esc(p.label || 'Paiement Apple Pay')}${parDot(p.by)}</b><small>${esc(fmtDate(p.date))}${p.card ? ' · ' + esc(p.card) : ''}</small>${noteHtml(p)}</div>
         <b class="amt out">−${eur(p.amount)}</b>
         <button class="round no" data-a="payNo" data-id="${esc(p.id)}" aria-label="Ignorer">${ICON.close}</button>
         <button class="round yes" data-a="payOk" data-id="${esc(p.id)}" aria-label="Valider">${ICON.check}</button>
-        <div class="tags">${catSelect(`data-c="payCat" data-id="${esc(p.id)}"`, p.cat, 'Catégorie')}${byChip('payBy', p.id, p.by)}</div>
+        <div class="tags">${catSelect(`data-c="payCat" data-id="${esc(p.id)}"`, p.cat, 'Catégorie')}</div>
       </li>`).join('')}</ul>
       ${pend.length > 1 ? '<button class="btn wide" data-a="payAll">Tout valider</button>' : ''}
-      <p class="hint">Un paiement validé devient une dépense. Un paiement ignoré n’est pas compté et ne reviendra pas.</p>
+      <p class="hint">Touche un paiement pour changer son intitulé ou ajouter une description. Validé, il devient une dépense ; ignoré, il n’est pas compté et ne reviendra pas.</p>
     </section>`;
   }
   html += `<section class="card slim">${navBar('finMonth', monthName, isCur ? 'Mois en cours' : 'Historique', !isCur)}</section>`;
-  if (isCur) {
-    const mon = mondayOf(t);
-    html += block('Cette semaine', weekRange(mon), finRange(mon, addDays(mon, 6)));
+  html += `<div class="fin-bar"><div class="seg three">${[['', 'Tout'], ['out', 'Dépenses'], ['in', 'Revenus']].map(([k, l]) => `<button class="${k === show ? 'on' + (k === 'out' ? ' red' : k === 'in' ? ' green' : '') : ''}" data-a="finShow" data-id="${k}">${l}</button>`).join('')}</div>
+    <button class="add" data-a="newEntry" aria-label="Ajouter une dépense ou un revenu">${ICON.plus}</button></div>`;
+  if (!show) {
+    if (isCur) {
+      const mon = mondayOf(t);
+      html += block('Cette semaine', weekRange(mon), finRange(mon, addDays(mon, 6)));
+    }
+    html += block(isCur ? 'Ce mois-ci' : 'Bilan du mois', M.subs ? `dont ${eur(M.subs)} d’abonnements` : '', M);
+    if (M.adv && parentsOn()) html += `<p class="hint center">Dont ${eur(M.adv)} avancés pour tes parents ce mois-ci.</p>`;
+    if (hasPrev) html += `<p class="hint center">Mois précédent : ${eur(prev.in)} gagnés, ${eur(prev.out)} dépensés.</p>`;
+  } else {
+    html += `<section class="card fin">
+      <div class="card-h"><h2>${show === 'in' ? 'Revenus du mois' : 'Dépenses du mois'}</h2>${hasPrev ? `<span class="count">mois précédent : ${eur(prev[show])}</span>` : ''}</div>
+      <div class="bal ${show === 'in' ? 'pos' : ''}">${eur(M[show])}</div>
+      ${show === 'out' && M.adv && parentsOn() ? `<p class="hint">Dont ${eur(M.adv)} avancés pour tes parents.</p>` : ''}
+    </section>`;
   }
-  html += block(isCur ? 'Ce mois-ci' : 'Bilan du mois', M.subs ? `dont ${eur(M.subs)} d’abonnements` : '', M);
-  if (M.adv && parentsOn()) html += `<p class="hint center">Dont ${eur(M.adv)} avancés pour tes parents ce mois-ci.</p>`;
-  if (hasPrev) html += `<p class="hint center">Mois précédent : ${eur(prev.in)} gagnés, ${eur(prev.out)} dépensés.</p>`;
-
-  html += card('Ajouter', `<form class="stack" data-f="addEntry">
-      <div class="seg"><button type="button" class="${UI.finType === 'out' ? 'on red' : ''}" data-a="finType" data-id="out">Dépense</button><button type="button" class="${UI.finType === 'in' ? 'on green' : ''}" data-a="finType" data-id="in">Revenu</button></div>
-      <div class="two"><input name="amount" inputmode="decimal" placeholder="Montant €" autocomplete="off"><input type="date" name="date" value="${isCur ? t : m1}"></div>
-      <input name="label" placeholder="${UI.finType === 'out' ? 'Libellé (ex. Courses)' : 'Libellé (ex. Vente, salaire)'}" autocomplete="off" enterkeyhint="done">
-      ${UI.finType === 'out' ? `<select name="cat" aria-label="Catégorie"><option value="">Catégorie : automatique</option>${FIN_CATS.map((c) => `<option value="${c.id}">${c.icon} ${c.label}</option>`).join('')}</select>
-      ${parentsOn() ? '<label class="swrow"><span><b>Remboursement demandé aux parents</b><small>Sinon : payé par moi</small></span><input type="checkbox" name="parents"></label>' : ''}` : ''}
-      <button class="btn primary wide">Enregistrer ${UI.finType === 'out' ? 'la dépense' : 'le revenu'}</button>
-    </form>`);
 
   const moves = S.fin.entries.filter((e) => e.date >= m0 && e.date <= m1).map((e) => ({ ...e }))
-    .concat(S.fin.subs.filter((s) => subActive(s, ym)).map((s) => ({ id: '', type: 'out', amount: s.amount, label: s.label, date: subDate(s, ym), sub: true, by: s.by })))
+    .concat(S.fin.subs.filter((s) => subActive(s, ym)).map((s) => ({ id: s.id, type: 'out', amount: s.amount, label: s.label, note: s.note, date: subDate(s, ym), sub: true, by: s.by, paid: (s.paid || {})[ym] })))
+    .filter((e) => !show || e.type === show)
     .sort((a, b) => b.date.localeCompare(a.date));
-  html += finCats(ym, m0, m1);
-  html += card('Mouvements du mois', moves.length ? `<ul class="rows">${moves.map((e) => `<li class="${e.sub || e.type === 'in' ? '' : 'wrap'}">
+  html += show === 'in' ? finSources(m0, m1) : finCats(ym, m0, m1);
+  const shown = moves.slice(0, UI.finN || FIN_PAGE);
+  const needCat = (e) => e.type === 'out' && !e.sub && !catOf(e.cat);   // le menu de catégorie n'apparaît que s'il manque
+  html += card({ '': 'Mouvements du mois', out: 'Détail des dépenses', in: 'Détail des revenus' }[show], moves.length ? `<ul class="rows">${shown.map((e) => `<li class="${needCat(e) ? 'wrap' : ''}">
       <div class="sign ${e.type}">${e.type === 'in' ? '+' : '−'}</div>
-      <div class="what"><b>${esc(e.label || (e.type === 'in' ? 'Revenu' : 'Dépense'))}</b><small>${esc(fmtDate(e.date))}${e.sub ? ' · abonnement' : ''}${e.src === 'applepay' ? ' · Apple Pay' : ''}</small></div>
+      <div class="what tap" data-a="openFin" data-id="${e.sub ? 'sub' : 'entry'}:${esc(e.id)}"><b>${esc(e.label || (e.type === 'in' ? 'Revenu' : 'Dépense'))}${parDot(e.by, e.paid)}</b><small>${esc(fmtDate(e.date))}${e.sub ? ' · abonnement' : ''}${e.src === 'applepay' ? ' · Apple Pay' : ''}${catOf(e.cat) && !e.sub ? ` · ${catOf(e.cat).icon} ${catOf(e.cat).label}` : ''}</small>${noteHtml(e)}</div>
       <b class="amt ${e.by === 'parents' && parentsOn() ? 'adv' : e.type}">${e.type === 'in' ? '+' : '−'}${eur(e.amount)}</b>
       ${e.sub ? '' : `<button class="ghost" data-a="delEntry" data-id="${e.id}" aria-label="Supprimer">${ICON.trash}</button>`}
-      ${e.sub || e.type === 'in' ? '' : `<div class="tags">${catSelect(`data-c="finCat" data-id="${e.id}"`, e.cat, 'Catégorie')}${byChip('finBy', e.id, e.by)}</div>`}
-    </li>`).join('')}</ul>` : empty(isCur ? 'Aucun mouvement ce mois-ci.' : 'Aucun mouvement enregistré ce mois-là.'), `<span class="count">${moves.length || ''}</span>`);
+      ${!needCat(e) ? '' : `<div class="tags">${catSelect(`data-c="finCat" data-id="${e.id}"`, e.cat, 'Catégorie')}</div>`}
+    </li>`).join('')}</ul>${moreBtn('finMore', shown.length, moves.length)}${shown.length === moves.length && hasPrev ? '<button class="link" data-a="finMonth" data-id="-1">Voir le mois précédent ›</button>' : ''}<p class="hint">Touche une ligne pour la modifier ou ajouter une description.${parentsOn() && shown.some((e) => e.by === 'parents') ? '<br><i class="pdot"></i> à rembourser par tes parents &nbsp; <i class="pdot ok"></i> remboursé' : ''}</p>` : empty(`${show === 'in' ? 'Aucun revenu' : show === 'out' ? 'Aucune dépense' : 'Aucun mouvement'} ${isCur ? 'ce mois-ci' : 'ce mois-là'}.`) + (hasPrev ? '<button class="link" data-a="finMonth" data-id="-1">Voir le mois précédent ›</button>' : ''), `<span class="count">${moves.length || ''}</span>`);
 
-  if (isCur) {
+  if (isCur && show !== 'in') {
     const subs = S.fin.subs.filter((s) => subActive(s, ym));
     const subsTotal = subs.reduce((x, s) => x + s.amount, 0);
-    html += card('Abonnements mensuels', `${subs.length ? `<ul class="rows">${subs.map((s) => `<li class="${parentsOn() ? 'wrap' : ''}">
+    html += card('Abonnements mensuels', `${subs.length ? `<ul class="rows">${subs.map((s) => `<li>
         <div class="datebox"><b>${s.day}</b><small>/ mois</small></div>
-        <div class="what"><b>${esc(s.label)}</b><small>Compté automatiquement chaque mois</small></div>
+        <div class="what tap" data-a="openFin" data-id="sub:${esc(s.id)}"><b>${esc(s.label)}${parDot(s.by, (s.paid || {})[ym])}</b><small>Compté automatiquement chaque mois</small>${noteHtml(s)}</div>
         <b class="amt ${s.by === 'parents' && parentsOn() ? 'adv' : 'out'}">${eur(s.amount)}</b>
         <button class="ghost" data-a="delSub" data-id="${s.id}" aria-label="Arrêter">${ICON.trash}</button>
-        ${parentsOn() ? `<div class="tags">${byChip('subBy', s.id, s.by)}</div>` : ''}
-      </li>`).join('')}</ul>` : empty('Ajoute tes abonnements fixes (Spotify, salle, forfait…).')}
-      <form class="stack" data-f="addSub">
-        <input name="label" placeholder="Nom de l’abonnement" autocomplete="off">
-        <div class="two"><input name="amount" inputmode="decimal" placeholder="Montant € / mois" autocomplete="off"><input name="day" inputmode="numeric" placeholder="Jour de prélèvement (1-31)" autocomplete="off"></div>
-        ${parentsOn() ? '<label class="swrow"><span><b>Pris en charge par les parents</b><small>Chaque mois, il s’ajoute aux remboursements à recevoir</small></span><input type="checkbox" name="parents"></label>' : ''}
-        <button class="btn wide">Ajouter l’abonnement</button>
-      </form>`, `<span class="count">${subsTotal ? eur(subsTotal) + ' / mois' : ''}</span>`);
+      </li>`).join('')}</ul>` : empty('Ajoute tes abonnements fixes (Spotify, salle, forfait…) avec le +.')}`, `<span class="hd-r"><span class="count">${subsTotal ? eur(subsTotal) + ' / mois' : ''}</span><button class="chipbtn sq" data-a="newSub" aria-label="Ajouter un abonnement">${ICON.plus}</button></span>`);
   }
-  html += finParents();
+  if (show !== 'in') html += finParents();
   return html;
+}
+
+const FIN_PAGE = 10;   // lignes affichées au départ dans les longues listes
+const moreBtn = (action, n, total) => (n < total ? `<button class="btn wide more" data-a="${action}">Voir plus ancien (${total - n})</button>` : total > FIN_PAGE ? `<button class="link" data-a="${action}" data-id="0">Réduire la liste</button>` : '');
+
+// Sources de revenus du mois, regroupées par intitulé.
+function finSources(m0, m1) {
+  const sums = {};
+  for (const e of S.fin.entries) {
+    if (e.type !== 'in' || e.date < m0 || e.date > m1) continue;
+    const s = sums[catKey(e.label)] = sums[catKey(e.label)] || { label: e.label || 'Sans intitulé', v: 0 };
+    s.v += e.amount;
+  }
+  const rows = Object.values(sums).sort((a, b) => b.v - a.v);
+  if (!rows.length) return '';
+  const total = rows.reduce((x, r) => x + r.v, 0);
+  return card('Par source', `<div class="bars cats">${rows.map((r) => `<div><span>${esc(r.label)}</span><i><u class="g" style="width:${(r.v / rows[0].v) * 100}%"></u></i><b>${eur(r.v)}</b><em>${Math.round((r.v / total) * 100)} %</em></div>`).join('')}</div>`, `<span class="count">${eur(total)}</span>`);
+}
+
+// Bulle d'ajout d'une dépense ou d'un revenu.
+function openNewEntry() {
+  const out = UI.finType !== 'in';
+  const ym = UI.finMonth || curMonth();
+  $('#sheetBody').innerHTML = `
+    <div class="grab"></div>
+    <h2>Ajouter</h2>
+    <form class="stack" data-f="addEntry">
+      <div class="seg"><button type="button" class="${out ? 'on red' : ''}" data-a="finType" data-id="out">Dépense</button><button type="button" class="${out ? '' : 'on green'}" data-a="finType" data-id="in">Revenu</button></div>
+      <div class="two"><label>Montant €<input name="amount" inputmode="decimal" placeholder="0,00" autocomplete="off"></label><label>Date<input type="date" name="date" value="${ym === curMonth() ? today() : ym + '-' + pad(monthLast(ym))}"></label></div>
+      <label>Intitulé<input name="label" placeholder="${out ? 'Ex. Courses' : 'Ex. Uber Eats, vente, salaire'}" autocomplete="off"></label>
+      ${out ? `<label>Catégorie<select name="cat"><option value="">Automatique</option>${FIN_CATS.map((c) => `<option value="${c.id}">${c.icon} ${c.label}</option>`).join('')}</select></label>` : ''}
+      <label>Description (optionnelle)<textarea name="note" rows="2"></textarea></label>
+      ${out && parentsOn() ? '<label class="swrow"><span><b>Pris en charge par les parents</b><small>S’ajoute au tableau des remboursements</small></span><input type="checkbox" name="parents"></label>' : ''}
+      <button class="btn primary wide">Enregistrer ${out ? 'la dépense' : 'le revenu'}</button>
+    </form>
+    <button class="link" data-a="closeSheet">Annuler</button>`;
+  $('#sheet').hidden = false;
+  $('#sheetBody').scrollTop = 0;
+}
+
+// Bulle d'ajout d'un abonnement.
+function openNewSub() {
+  $('#sheetBody').innerHTML = `
+    <div class="grab"></div>
+    <h2>Nouvel abonnement</h2>
+    <form class="stack" data-f="addSub">
+      <label>Nom<input name="label" placeholder="Ex. Spotify, salle, forfait" autocomplete="off"></label>
+      <div class="two"><label>Montant € / mois<input name="amount" inputmode="decimal" autocomplete="off"></label><label>Jour du prélèvement<input name="day" inputmode="numeric" placeholder="1 à 31" autocomplete="off"></label></div>
+      ${parentsOn() ? '<label class="swrow"><span><b>Pris en charge par les parents</b><small>Chaque mois, il s’ajoute aux remboursements à recevoir</small></span><input type="checkbox" name="parents"></label>' : ''}
+      <button class="btn primary wide">Ajouter l’abonnement</button>
+    </form>
+    <button class="link" data-a="closeSheet">Annuler</button>`;
+  $('#sheet').hidden = false;
+  $('#sheetBody').scrollTop = 0;
 }
 
 // Répartition des dépenses du mois par catégorie.
@@ -978,7 +1129,7 @@ function finCats(ym, m0, m1) {
 // Tout ce qui est à rembourser par les parents : les dépenses marquées, et chaque mensualité déjà
 // prélevée des abonnements pris en charge (une ligne par mois, identifiée « sub:idAbonnement:AAAA-MM »).
 function advItems() {
-  const out = S.fin.entries.filter(isAdv).map((e) => ({ id: e.id, label: e.label, date: e.date, cat: e.cat, amount: e.amount, paid: e.paid }));
+  const out = S.fin.entries.filter(isAdv).map((e) => ({ id: e.id, label: e.label, note: e.note, date: e.date, cat: e.cat, amount: e.amount, paid: e.paid }));
   const t = today(), cur = curMonth();
   for (const s of S.fin.subs) {
     if (s.by !== 'parents') continue;
@@ -986,7 +1137,7 @@ function advItems() {
       if (!subActive(s, ym)) continue;
       const date = subDate(s, ym);
       if (date > t) continue;
-      out.push({ id: `sub:${s.id}:${ym}`, label: `${s.label} (abonnement)`, date, amount: s.amount, paid: (s.paid || {})[ym] });
+      out.push({ id: `sub:${s.id}:${ym}`, label: `${s.label} (abonnement)`, note: s.note, date, amount: s.amount, paid: (s.paid || {})[ym] });
     }
   }
   return out;
@@ -1008,13 +1159,14 @@ function advSetPaid(id, paid) {
 function finParents() {
   if (!parentsOn()) return '';
   const adv = advItems();
-  const due = adv.filter((e) => !e.paid).sort((a, b) => a.date.localeCompare(b.date));
+  const due = adv.filter((e) => !e.paid).sort((a, b) => b.date.localeCompare(a.date));
   const got = adv.filter((e) => e.paid).sort((a, b) => b.paid.localeCompare(a.paid) || b.date.localeCompare(a.date));
-  const shown = UI.allPaid ? got : got.slice(0, 5);
+  const lines = [...due, ...got];            // en attente d'abord, puis les dépenses déjà remboursées
+  const shown = lines.slice(0, UI.refN || FIN_PAGE);
   const sum = (l) => l.reduce((x, e) => x + e.amount, 0);
   const row = (e) => `<tr class="${e.paid ? 'ok' : ''}">
       <td><button class="check ${e.paid ? 'on' : ''}" data-a="finPaid" data-id="${e.id}" aria-label="${e.paid ? 'Annuler le remboursement' : 'Marquer comme remboursé'}">${ICON.check}</button></td>
-      <td><b>${esc(e.label || 'Dépense')}</b><small>${esc(fmtDate(e.date, { day: 'numeric', month: 'short' }))}${e.cat && catOf(e.cat) ? ' · ' + catOf(e.cat).label : ''}</small></td>
+      <td><b>${esc(e.label || 'Dépense')}</b><small>${esc(fmtDate(e.date, { day: 'numeric', month: 'short' }))}${e.cat && catOf(e.cat) ? ' · ' + catOf(e.cat).label : ''}</small>${e.note ? `<small>${esc(e.note)}</small>` : ''}</td>
       <td class="st">${e.paid ? 'Remboursé<small>le ' + esc(fmtDate(e.paid, { day: 'numeric', month: 'short' })) + '</small>' : 'En attente'}</td>
       <td class="amt">${eur(e.amount)}</td>
     </tr>`;
@@ -1025,11 +1177,11 @@ function finParents() {
         <div><b>${eur(sum(adv))}</b><small>avancé au total</small></div>
       </div>
       <table class="refunds"><thead><tr><th></th><th>Dépense</th><th>État</th><th>Montant</th></tr></thead>
-        <tbody>${due.map(row).join('')}${shown.map(row).join('')}</tbody></table>
-      ${got.length > 5 ? `<button class="link" data-a="toggleAllPaid">${UI.allPaid ? 'Voir moins' : `Voir les ${got.length} dépenses remboursées`}</button>` : ''}
+        <tbody>${shown.map(row).join('')}</tbody></table>
+      ${moreBtn('refMore', shown.length, lines.length)}
       ${due.length > 1 ? '<button class="btn wide" data-a="finPaidAll">Tout marquer comme remboursé</button>' : ''}
       <p class="hint">Coche une ligne quand tes parents t’ont remboursé. Ces dépenses comptent dans tes totaux comme les autres.</p>`
-    : empty('Active « Parents remboursent » sous une dépense ou un abonnement pour le suivre ici.');
+    : empty('Touche une dépense ou un abonnement, puis active « Pris en charge par les parents » pour le suivre ici.');
   return card('Remboursements parents', body, `<span class="count">${due.length ? due.length + ' en attente' : ''}</span>`);
 }
 
@@ -1047,6 +1199,7 @@ function payAccept(id) {
   S.fin.paySeen[id] = p.date;
   const e = { id: uid(), type: 'out', amount: p.amount, label: p.label || 'Apple Pay', date: p.date, src: 'applepay' };
   if (p.cat) e.cat = p.cat;
+  if (p.note) e.note = p.note;
   if (p.by === 'parents' && parentsOn()) e.by = 'parents';
   S.fin.entries.push(e);
   return true;
@@ -1126,6 +1279,9 @@ const ACTIONS = {
 
   habitDay(d) { UI.habitDay = d === habitDefaultDay() ? null : d; },
   habitWeek(delta) { UI.habitWeek = Math.min(0, UI.habitWeek + Number(delta)); UI.habitDay = null; },
+  habitZoom() { UI.hz = null; openHabitZoom(); $('#sheetBody').scrollTop = 0; },
+  hzMode(id) { UI.hz = { mode: id, off: 0 }; openHabitZoom(); },
+  hzNav(delta) { UI.hz.off = Math.min(0, UI.hz.off + Number(delta)); openHabitZoom(); },
   habitEdit() { UI.habitEdit = !UI.habitEdit; UI.habitEditId = null; },
   habitModify(id) { UI.habitEditId = UI.habitEditId === id ? null : id; },
   chartMode(id) { UI.chartMode = id; },
@@ -1147,21 +1303,20 @@ const ACTIONS = {
   agendaDay(d) { UI.agendaDay = d === today() ? null : d; },
   agendaWeek(delta) { const d = addDays(UI.agendaDay || today(), 7 * Number(delta)); UI.agendaDay = d === today() ? null : d; },
   agendaToday() { UI.agendaDay = null; },
-  finMonth(delta) { const m = addMonths(UI.finMonth || curMonth(), Number(delta)); UI.finMonth = m >= curMonth() ? null : m; },
+  finMonth(delta) { const m = addMonths(UI.finMonth || curMonth(), Number(delta)); UI.finMonth = m >= curMonth() ? null : m; UI.finN = 0; },
 
-  finType(id) { UI.finType = id; },
-  payBy(id) { const p = S.fin.pending.find((x) => x.id === id); if (p) p.by = p.by === 'parents' ? '' : 'parents'; },
-  finBy(id) {
-    const e = S.fin.entries.find((x) => x.id === id); if (!e) return;
-    if (e.by === 'parents') { delete e.by; delete e.paid; } else e.by = 'parents';
-  },
+  finType(id) { UI.finType = id; openNewEntry(); },
+  openFin,
   finPaid(id) {
     const e = advItems().find((x) => x.id === id); if (!e) return;
     advSetPaid(id, e.paid ? '' : today());
     if (!e.paid) toast('Remboursement reçu ✓');
   },
-  subBy(id) { const x = S.fin.subs.find((y) => y.id === id); if (x) { if (x.by === 'parents') delete x.by; else x.by = 'parents'; } },
-  toggleAllPaid() { UI.allPaid = !UI.allPaid; },
+  finShow(id) { UI.finShow = id || ''; UI.finN = 0; if (id) UI.finType = id; },
+  finMore(id) { UI.finN = id === '0' ? 0 : (UI.finN || FIN_PAGE) + FIN_PAGE; },
+  refMore(id) { UI.refN = id === '0' ? 0 : (UI.refN || FIN_PAGE) + FIN_PAGE; },
+  newEntry: openNewEntry,
+  newSub: openNewSub,
   finPaidAll() {
     const due = advItems().filter((e) => !e.paid);
     if (!due.length || !confirm(`Marquer ${due.length} dépenses comme remboursées ?`)) return;
@@ -1178,12 +1333,18 @@ const ACTIONS = {
     for (const p of [...S.fin.pending]) payAccept(p.id);
     toast(`${n} dépenses ajoutées`);
   },
-  delEntry(id) { S.fin.entries = S.fin.entries.filter((e) => e.id !== id); },
+  delEntry(id) {
+    const e = S.fin.entries.find((x) => x.id === id);
+    if (!e || !confirm(`Supprimer « ${e.label || 'ce mouvement'} » (${eur(e.amount)}) ?`)) return;
+    S.fin.entries = S.fin.entries.filter((x) => x.id !== id);
+    closeSheet();
+  },
   delSub(id) {
     const s = S.fin.subs.find((e) => e.id === id);
     if (!s || !confirm(`Arrêter l’abonnement « ${s.label} » ?`)) return;
     // Créé ce mois-ci : on l'efface. Sinon il reste compté dans les mois passés.
     if (s.from === curMonth()) S.fin.subs = S.fin.subs.filter((e) => e.id !== id); else s.end = curMonth();
+    closeSheet();
   },
 
   export() {
@@ -1197,7 +1358,7 @@ const ACTIONS = {
   },
 };
 Object.assign(ACTIONS, EXTRA_ACTIONS);
-const NO_RENDER = new Set(['refresh', 'settings', 'closeSheet', 'liCopy', 'export', 'recap', 'recapWeek', 'copyScript', 'copyExec', 'copyRappel', 'event', 'bgClear', 'openSeances', 'closeSeances', 'goto', 'openTask', 'newTask', 'newApp', 'dlCats']);
+const NO_RENDER = new Set(['refresh', 'settings', 'closeSheet', 'liCopy', 'export', 'recap', 'recapWeek', 'copyScript', 'copyExec', 'copyRappel', 'event', 'bgClear', 'openSeances', 'closeSeances', 'goto', 'openTask', 'newTask', 'newApp', 'dlCats', 'openFin', 'newEntry', 'newSub', 'habitZoom', 'hzMode', 'hzNav', 'newEvent', 'editEvent', 'delEvent', 'delSerie']);
 
 const FORMS = {
   addTask(f) {
@@ -1248,8 +1409,32 @@ const FORMS = {
       if (f.cat && e.label) S.fin.catMemo[catKey(e.label)] = f.cat;
       if (f.parents && parentsOn()) e.by = 'parents';
     }
+    if (f.note && f.note.trim()) e.note = f.note.trim();
     S.fin.entries.push(e);
+    closeSheet();
     toast(UI.finType === 'out' ? 'Dépense ajoutée' : 'Revenu ajouté');
+  },
+  finEdit(f) {
+    const { kind, x } = finFind(f.ref);
+    if (!x) { closeSheet(); return false; }
+    const label = f.label.trim(), note = f.note.trim();
+    if (kind === 'sub' && !label) { toast('Donne un nom à l’abonnement'); return false; }
+    if (kind === 'entry') {
+      const amount = num(f.amount);
+      if (!amount) { toast('Indique un montant'); return false; }
+      x.amount = amount; x.date = f.date || x.date;
+    }
+    // La catégorie est retenue pour l'ancien intitulé (celui qu'enverra Apple Pay la prochaine fois) et pour le nouveau.
+    if (f.cat && f.cat !== x.cat) for (const l of [x.label, label]) if (l) S.fin.catMemo[catKey(l)] = f.cat;
+    if (f.cat) x.cat = f.cat; else if (f.cat === '') delete x.cat;
+    x.label = label;
+    if (note) x.note = note; else delete x.note;
+    if (parentsOn() && x.type !== 'in') {
+      if (f.parents) x.by = 'parents';
+      else if (x.by === 'parents') { delete x.by; if (kind === 'entry') delete x.paid; }
+    }
+    closeSheet();
+    toast('Modifié ✓');
   },
   addSub(f) {
     const amount = num(f.amount); const label = f.label.trim();
@@ -1258,6 +1443,8 @@ const FORMS = {
     const sub = { id: uid(), label, amount, day, from: curMonth() };
     if (f.parents && parentsOn()) sub.by = 'parents';
     S.fin.subs.push(sub);
+    closeSheet();
+    toast('Abonnement ajouté');
   },
   addHabit(f) {
     const title = f.title.trim();

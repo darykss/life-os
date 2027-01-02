@@ -548,12 +548,6 @@ body.framed { overflow: hidden; }
 .card.pay .tags { padding-left: 0; }
 .pill select { height: 30px; width: auto; max-width: 190px; padding: 0 28px 0 11px; border-radius: 15px; font-size: 13px; font-weight: 650; margin: 0; color: var(--muted); background-color: var(--card2); background-size: 13px; background-position: right 9px center; border: 1px dashed #4a4a5a; }
 .pill.set select { color: var(--text); border: 1px solid transparent; }
-.bychip { height: 30px; padding: 0 11px 0 4px; border-radius: 15px; background: var(--card2); color: var(--muted); font-size: 13px; font-weight: 650; display: inline-flex; align-items: center; gap: 7px; }
-.bychip i { width: 34px; height: 22px; border-radius: 11px; background: #3a3a46; position: relative; transition: background .2s; }
-.bychip i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .2s; }
-.bychip.on { background: rgba(255, 159, 10, .15); color: var(--orange); }
-.bychip.on i { background: var(--orange); }
-.bychip.on i::after { transform: translateX(12px); }
 .amt.adv { color: var(--orange); }
 .stats3 .due b { color: var(--orange); }
 .stats3 + .group { margin-top: 18px; }
@@ -657,3 +651,53 @@ body.framed { overflow: hidden; }
 /* Bouton d'ajout d'échéance */
 .add-dl { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0 14px; }
 .add-dl svg { width: 18px; height: 18px; }
+
+/* ---------- Version 17 ---------- */
+.seg.four { grid-template-columns: repeat(4, 1fr); }
+.chipbtn.sq { width: 32px; height: 32px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.chipbtn.sq svg { width: 17px; height: 17px; stroke-width: 2.4; }
+.hd-r { display: flex; align-items: center; gap: 8px; flex: none; }
+
+/* Point « avancé pour les parents » */
+.pdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--orange); margin: 0 1px 1px 7px; }
+.pdot.ok { background: var(--green); }
+.hint .pdot { margin: 0 4px 1px 0; }
+
+/* Agenda modifiable */
+.sheet .ev-btns { margin-top: 16px; }
+.btn.danger { color: var(--red); }
+.btn:disabled { opacity: .6; }
+input[type=time] { color-scheme: dark; text-align: left; }
+input[type=time]::-webkit-date-and-time-value { text-align: left; }
+.sheet .stack .two { margin-top: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ev-form:has([name=allDay]:checked) .times { display: none; }
+
+/* Habitudes en un coup d'œil */
+.hz-nav { margin: 14px 0 16px; }
+.hz-row { padding: 11px 0; border-top: 1px solid var(--line); }
+.hz-row.total { border-top: 0; padding-top: 0; }
+.hz-h { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 7px; }
+.hz-h b { font-size: 14px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hz-h small { flex: none; font-variant-numeric: tabular-nums; }
+.hz-grid { --gap: 2px; }
+.hz-grid.w { --gap: 6px; }
+.hz-grid.cal { max-width: calc(var(--n) * 18px); margin-bottom: 6px; }
+.hz-lab, .hz-cells { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: var(--gap); }
+.hz-lab span { font-size: 10px; line-height: 14px; color: var(--muted); white-space: nowrap; text-align: center; overflow: visible; }
+.hz-grid.cal .hz-lab span { text-align: left; }
+.hz-grid.cal .hz-cells { grid-template-rows: repeat(7, auto); grid-auto-flow: column; }
+.hz-grid.cal { --gap: clamp(1px, calc(90px / var(--n)), 3px); }
+.hz-cells i { aspect-ratio: 1; border-radius: 22%; background: #2a2a37; }
+.hz-grid.w .hz-cells i { aspect-ratio: auto; height: 26px; border-radius: 8px; }
+.hz-grid.m .hz-cells i { aspect-ratio: auto; height: 18px; border-radius: 3px; }
+.hz-cells i.on { background: var(--green); }
+.hz-cells i.heat { background: rgba(48, 209, 88, calc(.18 + .82 * var(--p))); }
+.hz-cells i.na { background: rgba(255, 255, 255, .035); }
+
+/* ---------- Version 18 ---------- */
+.seg.three { grid-template-columns: repeat(3, 1fr); }
+.fin-bar { display: flex; gap: 10px; align-items: center; }
+.fin-bar .seg { flex: 1; background: var(--card); }
+.fin-bar .seg button { height: 40px; }
+.fin-bar .add { background: var(--accent); color: #fff; }
+.btn.more { margin-top: 12px; min-height: 42px; font-size: 14.5px; }

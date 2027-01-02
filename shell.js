@@ -496,7 +496,7 @@ function openSettings() {
           <li>Copie l’adresse qui se termine par <b>/exec</b>, colle-la dans le champ ci-dessus et enregistre.</li>
         </ol>
         <button type="button" class="btn wide" data-a="copyScript">${ICON.copy} Copier le script</button>
-        <p class="hint">Le script ne fait que lire ton agenda. L’adresse /exec permet de le consulter : garde-la pour toi. Les événements en rouge (couleur « Tomate ») deviennent tes échéances.</p>
+        <p class="hint">${APP.agendaEdit ? 'Le script lit ton agenda, et le modifie seulement quand tu le demandes dans l’app. L’adresse /exec donne accès à tout ça : ne la partage jamais.' : 'Le script ne fait que lire ton agenda. L’adresse /exec permet de le consulter : garde-la pour toi.'} Les événements en rouge (couleur « Tomate ») deviennent tes échéances.</p>
       </details>
       <details class="guide">
         <summary>Comment recevoir une notification de rappel de mes échéances ?</summary>
@@ -510,6 +510,27 @@ function openSettings() {
         <button type="button" class="btn wide" data-a="copyRappel">${ICON.copy} Copier l’adresse des rappels</button>
         <p class="hint">Le chiffre à la fin de l’adresse est le nombre de jours regardés (3 par défaut). Les jours sans échéance, rien ne s’affiche.</p>
       </details>
+      <details class="guide">
+        <summary>Comment recevoir une notif à 22 h pour remplir mes habitudes ?</summary>
+        <p class="hint">À faire une fois sur l’iPhone, en une minute. C’est l’app Raccourcis qui envoie la notification, même si cette app est fermée.</p>
+        <ol>
+          <li>Ouvre <b>Raccourcis</b> › <b>Automatisation</b> › <b>+</b> › <b>Heure de la journée</b>.</li>
+          <li>Choisis <b>22:00</b>, <b>Tous les jours</b> et <b>Exécuter immédiatement</b>, puis <b>Suivant</b> › <b>Nouvelle automatisation vierge</b>.</li>
+          <li>Ajoute l’action <b>Afficher la notification</b> et écris ton texte, par exemple « 🌙 Remplis tes habitudes du jour ». Termine.</li>
+        </ol>
+        <p class="hint">Tu peux cocher tes habitudes jusqu’à 05:00 : elles comptent encore pour la journée.</p>
+      </details>
+      ${APP.agendaEdit ? `<details class="guide">
+        <summary>Comment modifier mon agenda depuis l’app ?</summary>
+        <p class="hint">À faire une fois, sur ordinateur : ton script Google doit être remplacé par la nouvelle version.</p>
+        <ol>
+          <li>Copie le script avec le bouton ci-dessous, ouvre ton projet sur <b>script.google.com</b>, remplace tout le code et enregistre.</li>
+          <li>Choisis la fonction <b>autoriser</b>, clique sur <b>Exécuter</b> et accepte si Google le demande.</li>
+          <li><b>Déployer › Gérer les déploiements › Modifier (crayon) › Version : Nouvelle version › Déployer</b>. L’adresse /exec ne change pas.</li>
+          <li>Dans l’app, touche <b>Actualiser</b>. Le <b>+</b> de l’emploi du temps ajoute un événement ; touche un événement pour le modifier ou le supprimer.</li>
+        </ol>
+        <button type="button" class="btn wide" data-a="copyScript">${ICON.copy} Copier le script</button>
+      </details>` : ''}
       ${APP.sync ? `<details class="guide">
         <summary>Comment avoir les mêmes données sur mon ordinateur ?</summary>
         <p class="hint">Tes données sont enregistrées dans la feuille Google « Life OS – Paiements » (onglet « Données ») de ton Drive, via ton script. Chaque appareil y envoie ses changements et y récupère ceux des autres.</p>

@@ -1,9 +1,9 @@
 /**
- * Life OS — passerelle Google Agenda (lecture seule).
+ * Life OS — passerelle Google Agenda.
  *
  * Ce script tourne sur ton compte Google, gratuitement. Il renvoie à l'app
  * la liste de tes événements (titre, horaires, couleur) au format JSON.
- * Il ne modifie jamais ton agenda.
+ * Il ne modifie ton agenda que quand tu ajoutes, modifies ou supprimes un événement dans l'app. // [PAIEMENTS]
  * Il reçoit aussi les paiements Apple Pay et synchronise les données entre appareils (voir plus bas). // [PAIEMENTS]
  *
  * Installation : voir le README du projet, étape « Google Agenda ».
@@ -20,9 +20,11 @@ function doGet(e) {
     return ContentService.createTextOutput(texte).setMimeType(ContentService.MimeType.TEXT);
   }
   if (e && e.parameter && e.parameter.sync) return ContentService.createTextOutput(lireDonnees(e.parameter.t)).setMimeType(ContentService.MimeType.JSON); // [PAIEMENTS]
+  if (e && e.parameter && e.parameter.op) return ContentService.createTextOutput(resultatAgenda(e.parameter.op)).setMimeType(ContentService.MimeType.JSON); // [PAIEMENTS]
   var out;
   try {
     out = { generatedAt: new Date().toISOString(), events: lireEvenements() };
+    try { out.calendars = lireAgendas(); } catch (err) { } // [PAIEMENTS]
     try { out.payments = lirePaiements(); } catch (err) { out.paymentsError = String(err); } // [PAIEMENTS]
   } catch (err) {
     out = { error: String(err) };
@@ -38,28 +40,34 @@ function lireEvenements() {
 
   CalendarApp.getAllCalendars().forEach(function (cal) {
     if (cal.isHidden() || !cal.isSelected()) return; // seulement les agendas cochés dans Google Agenda
-    var tz = cal.getTimeZone();
-    var calColor = cal.getColor();
-    var calName = cal.getName();
-
-    cal.getEvents(debut, fin).forEach(function (ev) {
-      var allDay = ev.isAllDayEvent();
-      events.push({
-        id: ev.getId(),
-        title: ev.getTitle() || '(Sans titre)',
-        allDay: allDay,
-        // Journée entière : dates « AAAA-MM-JJ » (fin exclusive). Sinon : horodatage ISO.
-        start: allDay ? Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd') : ev.getStartTime().toISOString(),
-        end: allDay ? Utilities.formatDate(ev.getAllDayEndDate(), tz, 'yyyy-MM-dd') : ev.getEndTime().toISOString(),
-        color: ev.getColor() || '',   // « 11 » = rouge (Tomate)
-        calColor: calColor,
-        calendar: calName,
-        location: ev.getLocation() || '',
-        description: (ev.getDescription() || '').slice(0, 3000)
-      });
-    });
+    var info = decrireAgenda(cal);
+    cal.getEvents(debut, fin).forEach(function (ev) { events.push(decrire(ev, info)); });
   });
   return events;
+}
+
+function decrireAgenda(cal) {
+  return { id: cal.getId(), tz: cal.getTimeZone(), color: cal.getColor(), name: cal.getName() };
+}
+
+/** Un événement tel que l'app le lit. */
+function decrire(ev, info) {
+  var allDay = ev.isAllDayEvent();
+  return {
+    id: ev.getId(),
+    cal: info.id, // [PAIEMENTS]
+    rec: ev.isRecurringEvent(), // [PAIEMENTS]
+    title: ev.getTitle() || '(Sans titre)',
+    allDay: allDay,
+    // Journée entière : dates « AAAA-MM-JJ » (fin exclusive). Sinon : horodatage ISO.
+    start: allDay ? Utilities.formatDate(ev.getAllDayStartDate(), info.tz, 'yyyy-MM-dd') : ev.getStartTime().toISOString(),
+    end: allDay ? Utilities.formatDate(ev.getAllDayEndDate(), info.tz, 'yyyy-MM-dd') : ev.getEndTime().toISOString(),
+    color: ev.getColor() || '',   // « 11 » = rouge (Tomate)
+    calColor: info.color,
+    calendar: info.name,
+    location: ev.getLocation() || '',
+    description: (ev.getDescription() || '').slice(0, 3000)
+  };
 }
 
 /** Rouge = couleur d'événement « Tomate » (11), ou événement sans couleur propre dans un agenda rouge. */
@@ -174,6 +182,7 @@ function doPost(e) {
     var d;
     try { d = JSON.parse(brut); } catch (err) { d = (e && e.parameter) || {}; }
     // Synchronisation entre appareils : la réponse est déjà du JSON.
+    if (d && d.action === 'agenda') return ContentService.createTextOutput(modifierAgenda(d.op || {})).setMimeType(ContentService.MimeType.JSON);
     if (d && d.action === 'sync') return ContentService.createTextOutput(synchroniser(d)).setMimeType(ContentService.MimeType.JSON);
     out = { ok: true, montant: ajouterPaiement(d || {}, brut) };
   } catch (err) {
@@ -299,6 +308,97 @@ function lireDonnees(tclient) {
   } finally {
     try { verrou.releaseLock(); } catch (err2) { }
   }
+}
+
+/* ============================================================
+ * Modifier l'agenda depuis l'app
+ *
+ * L'app envoie une demande (ajouter, modifier, supprimer) avec un numéro unique.
+ * Le résultat est gardé 10 minutes sous ce numéro : l'app vient le lire (?op=numéro),
+ * et la même demande reçue deux fois n'est appliquée qu'une fois.
+ * ============================================================ */
+
+function lireAgendas() {
+  var defaut = CalendarApp.getDefaultCalendar().getId();
+  return CalendarApp.getAllOwnedCalendars().filter(function (c) { return !c.isHidden() && c.isSelected(); }).map(function (c) {
+    return { id: c.getId(), name: c.getName(), def: c.getId() === defaut };
+  });
+}
+
+function resultatAgenda(id) {
+  return CacheService.getScriptCache().get('op_' + id) || JSON.stringify({ ok: false, attente: true });
+}
+
+function modifierAgenda(op) {
+  if (!op.id) return JSON.stringify({ ok: false, error: 'Demande incomplète' });
+  var cache = CacheService.getScriptCache();
+  var cle = 'op_' + op.id;
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(25000);
+  try {
+    var deja = cache.get(cle);
+    if (deja) return deja;
+    var out;
+    try { out = { ok: true, event: appliquerAgenda(op) }; } catch (err) { out = { ok: false, error: String((err && err.message) || err) }; }
+    var texte = JSON.stringify(out);
+    cache.put(cle, texte, 600);
+    return texte;
+  } finally {
+    verrou.releaseLock();
+  }
+}
+
+/** « 2027-01-15 » → ce jour à midi (à l'abri des décalages de fuseau). */
+function jourMidi(s) {
+  var p = String(s).split('-');
+  return new Date(+p[0], +p[1] - 1, +p[2], 12);
+}
+
+/** Retrouve l'événement visé, et seulement l'occurrence du bon jour s'il se répète. */
+function trouverEvenement(cal, op) {
+  var t = op.allDay ? jourMidi(op.start).getTime() : new Date(op.start).getTime();
+  var marge = op.allDay ? 36 * 36e5 : 60000;
+  var tz = cal.getTimeZone();
+  var trouves = cal.getEvents(new Date(t - marge), new Date(t + marge)).filter(function (ev) {
+    if (ev.getId() !== op.ev || ev.isAllDayEvent() !== !!op.allDay) return false;
+    return op.allDay ? Utilities.formatDate(ev.getAllDayStartDate(), tz, 'yyyy-MM-dd') === op.start : ev.getStartTime().getTime() === t;
+  });
+  if (!trouves.length) throw new Error('Événement introuvable : actualise l’app et réessaie');
+  return trouves[0];
+}
+
+function appliquerAgenda(op) {
+  var cal = op.cal ? CalendarApp.getCalendarById(op.cal) : CalendarApp.getDefaultCalendar();
+  if (!cal) throw new Error('Agenda introuvable');
+  var d = op.data || {};
+  var ev;
+
+  if (op.type === 'add') {
+    var options = { description: d.description || '', location: d.location || '' };
+    ev = d.allDay ? cal.createAllDayEvent(d.title, jourMidi(d.start), jourMidi(d.end), options)
+      : cal.createEvent(d.title, new Date(d.start), new Date(d.end), options);
+    if (d.red) ev.setColor('11');
+    return decrire(ev, decrireAgenda(cal));
+  }
+
+  ev = trouverEvenement(cal, op);
+  var serie = op.serie && ev.isRecurringEvent();
+  if (op.type === 'del') {
+    if (serie) ev.getEventSeries().deleteEventSeries(); else ev.deleteEvent();
+    return null;
+  }
+  if (op.type !== 'edit') throw new Error('Demande inconnue');
+
+  if (d.start) {
+    if (d.allDay) ev.setAllDayDates(jourMidi(d.start), jourMidi(d.end));
+    else ev.setTime(new Date(d.start), new Date(d.end));
+  }
+  var cible = serie ? ev.getEventSeries() : ev;
+  if (d.title != null) cible.setTitle(d.title);
+  if (d.location != null) cible.setLocation(d.location);
+  if (d.description != null) cible.setDescription(d.description);
+  if (d.red) cible.setColor('11');
+  return decrire(ev, decrireAgenda(cal));
 }
 
 /** À lancer depuis l'éditeur pour vérifier la chaîne sans payer : ajoute un faux paiement de 1,23 €. */
